@@ -151,7 +151,7 @@ export class GameEngine {
     this.chipsCollected = [];
     this.showHint = false;
 
-    this.input = { x: 0, y: 0, dashQueued: false };
+    this.input = { x: 0, y: 0, dashBuffer: 0 };
 
     // FX
     this.particles = [];
@@ -237,7 +237,7 @@ export class GameEngine {
 
         // Subtle diagonal marble/polish sheen
         const sheen = fx.createLinearGradient(x, y, x + 80, y + 80);
-        sheen.addColorStop(0, 'rgba(255,255,255,0.032)');
+        sheen.addColorStop(0, 'rgba(255,255,255,0.10)');
         sheen.addColorStop(0.5, 'rgba(255,255,255,0)');
         sheen.addColorStop(1, 'rgba(0,0,0,0.09)');
         fx.fillStyle = sheen;
@@ -252,6 +252,12 @@ export class GameEngine {
         fx.lineTo(x + 78.5, y + 1.5);
         fx.stroke();
 
+        fx.strokeStyle = palette.accent; fx.globalAlpha = 0.16; fx.lineWidth = 2;
+        fx.beginPath();
+        fx.moveTo(x + 40, y + 14); fx.lineTo(x + 66, y + 40); fx.lineTo(x + 40, y + 66); fx.lineTo(x + 14, y + 40);
+        fx.closePath(); fx.stroke(); fx.globalAlpha = 1;
+        fx.fillStyle = 'rgba(255,255,255,0.16)';
+        [[10,10],[70,10],[10,70],[70,70]].forEach(([cx,cy])=>{fx.beginPath();fx.arc(x+cx,y+cy,2,0,7);fx.fill();});
         // Dark recessed grout line
         fx.strokeStyle = 'rgba(5, 8, 13, 0.72)';
         fx.lineWidth = 1.5;
@@ -462,6 +468,8 @@ export class GameEngine {
         angle: Math.atan2(next.y - start.y, next.x - start.x),
         targetAngle: Math.atan2(next.y - start.y, next.x - start.x),
         distracted: false,
+        alert: 0, distractTimer: 0, distractCooldown: 0,
+        stuckTimer: 0, lastX: start.x, lastY: start.y,
       };
     });
   }
@@ -477,7 +485,7 @@ export class GameEngine {
 
   triggerDash() {
     if (this.mode === 'playing') {
-      this.input.dashQueued = true;
+      this.input.dashBuffer = 0.18; // buffered: consumed in _update (was dashQueued, never read -> dash dead)
     }
   }
 
@@ -798,39 +806,60 @@ export class GameEngine {
       }
     }
 
-    // Guards
+    // Guards — patrol / investigate-decoy / alert meter.
+    // Fixes V-05 glitch: decoy lure used to freeze a guard forever from any
+    // direction, and detection was instant with no warning while the 3D cone
+    // pointed 90 degrees away from the real detection angle.
     const visionBlockers = this._getSolidRects();
     const lureMult = (upg && upg.echoLureMult) || 1;
     for (const g of this.guards) {
       const wps = g.def.waypoints;
+      const halfFov = ((g.def.fovDeg || 55) * Math.PI) / 360;
+      g.distractCooldown = Math.max(0, (g.distractCooldown || 0) - dt);
+      // Decoy lure: only if the Echo is actually seen (in cone) or very close
+      // (noise), never through walls, and only for a bounded investigate time.
       let closestEcho = null;
       let closestEchoD = g.def.range * 1.02 * lureMult;
-      for (const e of echoActors) {
-        const d = dist(g.x, g.y, e.x, e.y);
-        if (d < closestEchoD && this._hasLineOfSight(g.x, g.y, e.x, e.y, visionBlockers)) {
-          closestEchoD = d;
-          closestEcho = e;
+      if (g.distractCooldown <= 0) {
+        for (const e of echoActors) {
+          const d = dist(g.x, g.y, e.x, e.y);
+          if (d >= closestEchoD) continue;
+          const seen = d < 78 || Math.abs(angleDiff(g.angle, Math.atan2(e.y - g.y, e.x - g.x))) <= halfFov + 0.35;
+          if (seen && this._hasLineOfSight(g.x, g.y, e.x, e.y, visionBlockers)) {
+            closestEchoD = d;
+            closestEcho = e;
+          }
         }
       }
-
-      if (closestEcho) {
+      if (closestEcho && g.distractTimer < 3.0) {
         g.distracted = true;
+        g.distractTimer += dt;
         g.moving = false;
-        g.targetAngle = Math.atan2(closestEcho.y - g.y, closestEcho.x - g.x);
-        g.angle += angleDiff(g.angle, g.targetAngle) * Math.min(1, dt * 9);
+        // Track the decoy with a slow scan sway so it reads as investigating,
+        // not frozen; then give up and resume patrol (cooldown prevents re-lock).
+        const sway = Math.sin(this.worldTime * 2.2) * 0.16;
+        g.targetAngle = Math.atan2(closestEcho.y - g.y, closestEcho.x - g.x) + sway;
+        g.angle += angleDiff(g.angle, g.targetAngle) * Math.min(1, dt * 7);
+        if (g.distractTimer >= 3.0) { g.distractCooldown = 2.2; g.distracted = false; }
       } else {
+        if (!closestEcho) g.distractTimer = 0;
         g.distracted = false;
         if (g.pauseTimer > 0) {
           g.pauseTimer -= dt;
           g.moving = false;
+          // Scan while paused at a waypoint instead of staring frozen.
+          g.angle += angleDiff(g.angle, g.targetAngle + Math.sin(this.worldTime * 1.6) * 0.3) * Math.min(1, dt * 3);
         } else {
           const wp = wps[g.wpIndex];
           const dx = wp.x - g.x;
           const dy = wp.y - g.y;
           const d = Math.hypot(dx, dy);
-          if (d < 4) {
+          if (d < Math.max(5, g.def.speed * dt + 2)) {
+            g.x = wp.x; g.y = wp.y;
             g.wpIndex = (g.wpIndex + 1) % wps.length;
             g.pauseTimer = g.def.pauseSec || 0.35;
+            const nwp = wps[g.wpIndex];
+            g.targetAngle = Math.atan2(nwp.y - g.y, nwp.x - g.x);
             g.moving = false;
           } else {
             g.x += (dx / d) * g.def.speed * dt;
@@ -839,9 +868,18 @@ export class GameEngine {
             g.stride += (g.def.speed / 58) * dt;
             g.moving = true;
           }
+          g.angle += angleDiff(g.angle, g.targetAngle) * Math.min(1, dt * 6);
         }
-        g.angle += angleDiff(g.angle, g.targetAngle) * Math.min(1, dt * 6);
+        // Stuck watchdog: moving but no progress -> advance waypoint, never freeze.
+        if (g.moving && Math.hypot(g.x - g.lastX, g.y - g.lastY) < 0.05) {
+          g.stuckTimer += dt;
+          if (g.stuckTimer > 0.6) {
+            g.wpIndex = (g.wpIndex + 1) % wps.length;
+            g.pauseTimer = 0; g.stuckTimer = 0;
+          }
+        } else g.stuckTimer = 0;
       }
+      g.lastX = g.x; g.lastY = g.y;
 
       const pd = dist(g.x, g.y, p.x, p.y);
       if (pd < GUARD_R + PLAYER_R - 2) {
@@ -850,17 +888,29 @@ export class GameEngine {
           return;
         }
       }
-      if (pd <= g.def.range) {
-        const angToPlayer = Math.atan2(p.y - g.y, p.x - g.x);
-        const halfFov = ((g.def.fovDeg || 55) * Math.PI) / 360;
-        if (Math.abs(angleDiff(g.angle, angToPlayer)) <= halfFov) {
-          if (this._hasLineOfSight(g.x, g.y, p.x, p.y, visionBlockers)) {
-            if (!this._tryAbsorbHit('cone')) {
-              this._triggerFail('GUARD ALERTED', 'Use walls or an Echo decoy to divert the vision cone.');
-              return;
-            }
+      // Detection meter: fills fast up close / centre-cone, slower at the edge;
+      // decays when unseen. Proximity sense catches sneaking right behind.
+      let seenRate = 0;
+      if (pd <= g.def.range && this._hasLineOfSight(g.x, g.y, p.x, p.y, visionBlockers)) {
+        const angOff = Math.abs(angleDiff(g.angle, Math.atan2(p.y - g.y, p.x - g.x)));
+        if (angOff <= halfFov) {
+          const centre = 1 - angOff / Math.max(0.001, halfFov);
+          const near = 1 - pd / g.def.range;
+          seenRate = 1.6 + centre * 2.2 + near * 2.4; // ~0.15-0.6s to full alert
+        } else if (pd < 52) seenRate = 2.6; // heard / peripheral sense
+      }
+      if (seenRate > 0 && (this.invulnTimer || 0) <= 0) {
+        g.alert = Math.min(1, (g.alert || 0) + seenRate * dt);
+        g.targetAngle = Math.atan2(p.y - g.y, p.x - g.x);
+        if (g.alert >= 1) {
+          if (!this._tryAbsorbHit('cone')) {
+            this._triggerFail('GUARD ALERTED', 'Use walls or an Echo decoy to divert the vision cone.');
+            return;
           }
+          g.alert = 0.35;
         }
+      } else {
+        g.alert = Math.max(0, (g.alert || 0) - dt * 1.4);
       }
     }
 
@@ -3079,95 +3129,59 @@ export class GameEngine {
   _drawMinimap(ctx, echoActors) {
     if (!this.level) return;
     const isMobile = this.viewW < 720;
-    const mw = isMobile ? 56 : 84;
+    const mw = isMobile ? 62 : 92;
     const mh = Math.round((mw * WORLD_W) / WORLD_H);
     const mx = isMobile ? 10 : 18;
     const my = isMobile ? 52 : 64;
     const sx = mw / WORLD_H;
     const sy = mh / WORLD_W;
     const mapPt = (wx, wy) => ({ x: wy * sx, y: (WORLD_W - wx) * sy });
-
     ctx.save();
-    ctx.globalAlpha = 0.88;
     ctx.translate(mx, my);
-
-    // Beveled dark slate frame
-    ctx.fillStyle = 'rgba(13, 17, 24, 0.82)';
-    ctx.strokeStyle = 'rgba(248, 250, 252, 0.24)';
-    ctx.lineWidth = 2;
-    ctx.fillRect(0, 0, mw, mh);
-    ctx.strokeRect(0, 0, mw, mh);
-
-    // Walls
-    ctx.fillStyle = '#475569';
+    ctx.shadowColor = 'rgba(0,0,0,0.45)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4;
+    roundRectPath(ctx, 0, 0, mw, mh, 12);
+    const grad = ctx.createLinearGradient(0, 0, 0, mh);
+    grad.addColorStop(0, this.biome.bg[0]); grad.addColorStop(1, this.biome.bg[2]);
+    ctx.fillStyle = grad; ctx.globalAlpha = 0.92; ctx.fill();
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = this.biome.accent; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.globalAlpha = 1;
+    roundRectPath(ctx, 0, 0, mw, mh, 12); ctx.clip();
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) { ctx.beginPath(); ctx.moveTo((mw/4)*i, 0); ctx.lineTo((mw/4)*i, mh); ctx.stroke(); }
+    for (const g of this.guards) {
+      const p = mapPt(g.x, g.y);
+      const a = Math.atan2(-Math.cos(g.angle), Math.sin(g.angle));
+      ctx.fillStyle = g.alert > 0.05 ? 'rgba(239,68,68,0.4)' : 'rgba(250,204,21,0.28)';
+      ctx.beginPath(); ctx.moveTo(p.x, p.y);
+      ctx.arc(p.x, p.y, g.def.range * sx, a - 0.54, a + 0.54); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = this.biome.wallTop;
     for (const w of this.level.walls) {
       const top = mapPt(w.x + w.w, w.y);
-      ctx.fillRect(top.x, top.y, Math.max(2, w.h * sx), Math.max(2, w.w * sy));
+      roundRectPath(ctx, top.x, top.y, Math.max(2.5, w.h * sx), Math.max(2.5, w.w * sy), 1.5); ctx.fill();
     }
-
-    // Doors
     this.level.doors.forEach((d, i) => {
       if (this.doorStates[i] > 0.7) return;
       const top = mapPt(d.x + d.w, d.y);
       ctx.fillStyle = d.color || '#22d3ee';
-      ctx.fillRect(top.x, top.y, Math.max(2, d.h * sx), Math.max(2, d.w * sy));
+      roundRectPath(ctx, top.x, top.y, Math.max(2.5, d.h * sx), Math.max(2.5, d.w * sy), 1.5); ctx.fill();
     });
-
-    // Plates
-    for (const pl of this.level.plates) {
-      const p = mapPt(pl.x, pl.y);
-      ctx.fillStyle = this.plateStates[pl.id] ? '#4ade80' : pl.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Exit pad
-    {
-      const p = mapPt(this.level.extract.x, this.level.extract.y);
-      ctx.strokeStyle = '#10b981';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 3.4, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // Core diamond
+    const dot = (wx, wy, r, fill, ring) => {
+      const p = mapPt(wx, wy);
+      if (ring) { ctx.strokeStyle = ring; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(p.x, p.y, r + 1.6, 0, 7); ctx.stroke(); }
+      ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill();
+    };
+    for (const pl of this.level.plates) dot(pl.x, pl.y, 2.6, this.plateStates[pl.id] ? '#4ade80' : pl.color, 'rgba(255,255,255,0.35)');
+    dot(this.level.extract.x, this.level.extract.y, 2.2, '#34d399', '#10b981');
     if (!this.hasCore) {
       const p = mapPt(this.level.core.x, this.level.core.y);
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = '#fbbf24'; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.PI/4);
+      ctx.fillRect(-2.6, -2.6, 5.2, 5.2); ctx.restore();
     }
-
-    // Guards
-    ctx.fillStyle = '#ef4444';
-    for (const g of this.guards) {
-      const p = mapPt(g.x, g.y);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Echo Drones
-    ctx.fillStyle = this.skin.echoColor || '#22d3ee';
-    for (const e of echoActors) {
-      const p = mapPt(e.x, e.y);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Live Hero dot
-    {
-      const p = mapPt(this.player.x, this.player.y);
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 3.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
+    for (const g of this.guards) dot(g.x, g.y, 2.8, '#ef4444', g.alert > 0.05 ? '#fecaca' : null);
+    for (const e of echoActors) dot(e.x, e.y, 2.5, this.skin.echoColor || '#22d3ee', 'rgba(255,255,255,0.4)');
+    dot(this.player.x, this.player.y, 3.2, '#ffffff', this.skin.agentRing || '#22d3ee');
     ctx.restore();
   }
 }

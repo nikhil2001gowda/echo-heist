@@ -9,7 +9,7 @@ import { WORLD_W, WORLD_H, PERIMETER_WALLS, biomeForLevel } from './levels.js';
 
 const toX = (wy) => wy - WORLD_H / 2;          // world y -> three x (right)
 const toZ = (wx) => -(wx - WORLD_W / 2);       // world x -> three z (far = core)
-const facing = (angle) => Math.PI / 2 - angle; // world angle -> rotation.y
+const facing = (angle) => Math.PI - angle; // world angle -> rotation.y (axes swapped: was 90deg off, cone/body disagreed with detection)
 
 export function webglAvailable() {
   try {
@@ -86,6 +86,14 @@ export async function createThreeLayer(canvas, engine) {
       }
       g.fillStyle = 'rgba(255,255,255,0.20)';
       [[14,14],[114,14],[14,114],[114,114]].forEach(([cx,cy])=>{g.beginPath();g.arc(x*128+cx,y*128+cy,3.2,0,7);g.fill();});
+      // biome accent inlay diamond + centre stud
+      g.strokeStyle = biome.accent; g.globalAlpha = 0.20; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(x+64,y+22); g.lineTo(x+106,y+64); g.lineTo(x+64,y+106); g.lineTo(x+22,y+64); g.closePath(); g.stroke();
+      g.globalAlpha = 0.5; g.fillStyle = biome.accent2;
+      g.beginPath(); g.arc(x+64,y+64,4,0,7); g.fill(); g.globalAlpha = 1;
+      // worn cracks / moss speckle (deterministic)
+      g.strokeStyle = 'rgba(0,0,0,0.22)'; g.lineWidth = 1.6;
+      g.beginPath(); g.moveTo(x+18+((x+y)%30), y+110); g.lineTo(x+52, y+74); g.lineTo(x+44, y+40); g.stroke();
     }
     g.strokeStyle = biome.grout; g.globalAlpha = 0.55; g.lineWidth = 2;
     g.strokeRect(1, 1, 254, 254); g.globalAlpha = 1;
@@ -97,6 +105,27 @@ export async function createThreeLayer(canvas, engine) {
     return tex;
   }
 
+  function wallTexture(biome) {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d');
+    g.fillStyle = biome.wallTop; g.fillRect(0,0,256,256);
+    for (let row=0; row<4; row++) for (let col=0; col<2; col++) {
+      const x=col*128+(row%2? -32:0), y=row*64;
+      const grad=g.createLinearGradient(x,y,x,y+64);
+      grad.addColorStop(0,'rgba(255,255,255,0.14)'); grad.addColorStop(0.5,'rgba(255,255,255,0)'); grad.addColorStop(1,'rgba(0,0,0,0.20)');
+      g.fillStyle=grad; g.fillRect(x+3,y+3,122,58);
+      g.strokeStyle='rgba(0,0,0,0.38)'; g.lineWidth=3; g.strokeRect(x+3,y+3,122,58);
+      g.strokeStyle='rgba(255,255,255,0.13)'; g.lineWidth=1.5; g.strokeRect(x+8,y+8,112,48);
+    }
+    g.strokeStyle=biome.accent; g.globalAlpha=0.35; g.lineWidth=3;
+    g.beginPath(); g.moveTo(0,196); g.lineTo(256,196); g.stroke(); g.globalAlpha=1;
+    for (let i=0;i<260;i++){ g.fillStyle=i%3?'rgba(255,255,255,0.05)':'rgba(0,0,0,0.13)';
+      g.fillRect((i*61)%256,(i*97)%256,3,2); }
+    const tex=new THREE.CanvasTexture(c);
+    tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(2,1);
+    tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
+    return tex;
+  }
   function buildLevel(level) {
     if (levelGroup) {
       scene.remove(levelGroup);
@@ -113,7 +142,7 @@ export async function createThreeLayer(canvas, engine) {
     });
 
     const grp = new THREE.Group();
-    const wallMat = mat(biome.wallTop);
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTexture(biome), roughness: 0.58, metalness: 0.28 });
     const wallFrontMat = mat(biome.wallFront);
     const accentMat = mat(biome.accent, { emissive: biome.accent, emissiveIntensity: 0.35 });
     const darkMat = mat('#2b3646', { roughness: 0.5, metalness: 0.45 });
@@ -123,19 +152,25 @@ export async function createThreeLayer(canvas, engine) {
       new THREE.MeshStandardMaterial({ map: floorTexture(biome), roughness: 0.62, metalness: 0.22 }));
     floor.scale.set(WORLD_H, 10, WORLD_W); floor.position.y = -5;
     grp.add(floor);
-    const surround = new THREE.Mesh(GEO.box, mat(biome.bg[1], { roughness: 0.95 }));
+    const surroundTex = floorTexture(biome); surroundTex.repeat.set(18, 18);
+    const surround = new THREE.Mesh(GEO.box, new THREE.MeshStandardMaterial({ map: surroundTex, color: '#5b6b60', roughness: 0.95 }));
     surround.scale.set(2600, 8, 2600); surround.position.y = -46;
     grp.add(surround);
     const base = new THREE.Mesh(GEO.box, mat(biome.bg[0]));
     base.scale.set(WORLD_H + 56, 34, WORLD_W + 56); base.position.y = -27;
     grp.add(base);
 
+    // Glowing floor inlay border inside perimeter (guides the eye, biome accent)
+    [[0,-WORLD_W/2+40,WORLD_H-56,5],[0,WORLD_W/2-40,WORLD_H-56,5],[-WORLD_H/2+40,0,5,WORLD_W-56],[WORLD_H/2-40,0,5,WORLD_W-56]].forEach(([x,z,w2,d2])=>{
+      const strip=new THREE.Mesh(GEO.box, accentMat);
+      strip.scale.set(w2,2.4,d2); strip.position.set(x,1.4,z); grp.add(strip);
+    });
     // Walls: paneled body, stone cap, skirting, corner pillars, glowing seam
     const addWall = (r, h) => {
       const cx = toX(r.y + r.h / 2), cz = toZ(r.x + r.w / 2);
       const m = new THREE.Mesh(GEO.box, wallMat);
       m.scale.set(r.h, h, r.w); m.position.set(cx, h / 2, cz); grp.add(m);
-      const cap = new THREE.Mesh(GEO.box, wallFrontMat);
+      const cap = new THREE.Mesh(GEO.box, mat(biome.wallFront, { emissive: biome.accent, emissiveIntensity: 0.08, roughness: 0.45, metalness: 0.35 }));
       cap.scale.set(r.h + 5, 6, r.w + 5); cap.position.set(cx, h + 3, cz); grp.add(cap);
       const skirt = new THREE.Mesh(GEO.box, darkMat);
       skirt.scale.set(r.h + 4, 8, r.w + 4); skirt.position.set(cx, 4, cz); grp.add(skirt);
@@ -430,8 +465,10 @@ export async function createThreeLayer(canvas, engine) {
       });
       const ringG = new THREE.Mesh(GEO.torus, mat('#ef4444', { emissive: '#b91c1c', emissiveIntensity: 0.55 }));
       ringG.rotation.x = Math.PI / 2; ringG.scale.setScalar(21); ringG.position.y = 2.5;
-      g.add(mkBlob(21), torsoG, chestG, coreG, helmet, visorG, hornL, hornR, ringG);
-      g.userData.limbs = limbsG;
+      const alertRing = new THREE.Mesh(GEO.torus, mat('#ef4444', { emissive: '#ef4444', emissiveIntensity: 1.4 }));
+      alertRing.rotation.x = Math.PI / 2; alertRing.scale.setScalar(24); alertRing.position.y = 4; alertRing.visible = false;
+      g.add(mkBlob(21), torsoG, chestG, coreG, helmet, visorG, hornL, hornR, ringG, alertRing);
+      g.userData.limbs = limbsG; g.userData.alertRing = alertRing;
       grp.add(g);
       return g;
     });
@@ -496,7 +533,7 @@ export async function createThreeLayer(canvas, engine) {
     const dpr = Math.min(devicePixelRatio || 1, w < 720 ? 1.5 : 1.75);
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
-    const viewH = w < 720 ? 760 : 900; // world units tall: vault fills portrait, controls overlay bottom
+    const viewH = w < 720 ? 830 : 805; // world units tall: vault fills portrait, controls overlay bottom
     const aspect = w / h;
     camera.left = -viewH * aspect / 2; camera.right = viewH * aspect / 2;
     camera.top = viewH / 2; camera.bottom = -viewH / 2;
@@ -564,15 +601,20 @@ export async function createThreeLayer(canvas, engine) {
       const grp = dyn.guardPool[i]; if (!grp) return;
       grp.position.set(toX(g.y), 0, toZ(g.x));
       grp.rotation.y = facing(g.angle);
-      const gSwing = Math.sin(t * 6 + i * 2.3) * 0.45;
+      const gSwing = g.moving ? Math.sin(g.stride * 3.1) * 0.6 : Math.sin(t * 1.8 + i) * 0.05;
       grp.userData.limbs.forEach(({ arm, leg, sgn }) => {
         arm.rotation.x = gSwing * sgn; leg.rotation.x = -gSwing * sgn;
       });
       const cone = dyn.conePool[i];
       cone.position.set(toX(g.y), 2.2, toZ(g.x));
-      cone.rotation.z = -facing(g.angle) + Math.PI / 2;
-      cone.material.opacity = g.distracted ? 0.2 : 0.12;
-      cone.material.color.set(g.distracted ? '#fb923c' : '#facc15');
+      cone.rotation.z = Math.PI / 2 - g.angle; // sector +X -> three dir (sin a,-cos a), matches engine detection
+      const alert = g.alert || 0;
+      cone.material.opacity = 0.13 + alert * 0.22 + (g.distracted ? 0.05 : 0);
+      cone.material.color.set(alert > 0.04 ? '#ef4444' : g.distracted ? '#fb923c' : '#facc15');
+      if (grp.userData.alertRing) {
+        grp.userData.alertRing.visible = alert > 0.03;
+        grp.userData.alertRing.scale.setScalar(24 + alert * 10);
+      }
     });
     // Plates / doors / lasers
     level.plates.forEach((pl, i) => {
