@@ -2344,3 +2344,10 @@ button:focus-visible,
   }
 }
 
+
+/* Asset/UI polish 2026-12-29: rounded holders, no sharp edges (ui_ux_polish) */
+.btn,.primary-chip-btn,.boost-btn{border-radius:14px!important}
+.title-card,.modal-panel,.map-shell,.upgrade-card,.skin-card,.perk-card,.summary-item{border-radius:18px!important}
+.hud-chip,.timer-pill,.echo-slots,.loot-pill,.stat-pill,.icon-btn,.hud-action-btn,.toast,.reward-chip,.map-node-label{border-radius:12px!important}
+
+.mc-logo-sub{border-radius:999px!important;padding:4px 14px}
