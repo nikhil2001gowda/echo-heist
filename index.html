@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ECHO HEIST — Time-Loop Vault Game</title>
+  <meta name="description" content="Pull off impossible vault heists solo by teaming up with holographic echoes of your past runs. Free browser game built for desktop and mobile." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f1318'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2322d3ee' stroke-width='4' opacity='0.5'/%3E%3Ccircle cx='32' cy='32' r='10' fill='%23f59e0b'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=23" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Fullscreen Game Canvas -->
+    <canvas id="game-canvas" aria-label="Echo Heist game board"></canvas>
+
+    <!-- In-Game Minimal HUD -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-left">
+        <button id="btn-hud-menu" class="icon-btn" title="Levels (Esc)" aria-label="Open level menu">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+        </button>
+        <div class="hud-chip">
+          <span class="hud-label" id="hud-level-code">V-01</span>
+          <span class="hud-title" id="hud-level-name">The Turnstile</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="timer-pill" id="timer-pill">
+          <span class="timer-dot"></span>
+          <span id="hud-timer" class="mono">14.0s</span>
+        </div>
+        <div class="echo-slots" id="hud-echoes" title="Echoes remaining"></div>
+        <div class="loot-pill" id="hud-loot-pill">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="12 2 21 9 17 21 7 21 3 9"/></svg>
+          <span id="hud-loot" class="mono">0/1</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-hud-hint" class="hud-action-btn" title="Blueprint Hint (H)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.4-1.2 1-1.2 1.8"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/></svg>
+          <span>Hint</span>
+        </button>
+        <button id="btn-hud-undo" class="hud-action-btn" title="Undo Last Echo (Z)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          <span>Undo</span>
+        </button>
+        <button id="btn-hud-restart" class="icon-btn" title="Restart Vault (X)" aria-label="Restart level">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+        </button>
+        <button id="btn-hud-audio" class="icon-btn" title="Toggle Audio (M)" aria-label="Toggle audio">
+          <svg id="icon-audio-on" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9.5 9.5 0 0 1 0 14"/></svg>
+          <svg id="icon-audio-off" class="hidden" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Bottom Contextual Bar (Desktop Controls + Quick Actions) -->
+    <div id="hud-bottom" class="hud-bottom hidden">
+      <div class="control-hint" id="control-hint">
+        <span class="kbd">WASD</span> / Hold Click Move
+        <span class="sep">·</span>
+        <span class="kbd">SHIFT</span> / Right-Click Dash
+        <span class="sep">·</span>
+        <span class="kbd">R</span> Lock Drone Echo
+        <span class="sep">·</span>
+        <span class="kbd">Z</span> Undo
+      </div>
+      <div class="hud-bottom-actions">
+        <button id="btn-time-boost" class="boost-btn" title="Add +5 seconds with Rewarded Ad">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span>+5s Time</span>
+        </button>
+        <button id="btn-lock-echo" class="primary-chip-btn">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12l7-7 7 7"/></svg>
+          <span>Lock Echo</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Transient Banner Toast -->
+    <div id="toast" class="toast hidden" role="status"></div>
+
+    <!-- Mobile Touch Controls (auto-visible on touch/narrow screens during gameplay) -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="joystick-zone" class="joystick-zone" aria-label="Movement joystick — pull to edge to auto-dash">
+        <div class="joystick-base" id="joystick-base">
+          <svg class="joystick-dash-svg" viewBox="0 0 112 112" aria-hidden="true">
+            <circle class="joy-ring-track" cx="56" cy="56" r="52" />
+            <circle id="joy-ring-fill" class="joy-ring-fill" cx="56" cy="56" r="52" />
+          </svg>
+          <span class="joy-edge-label">DASH</span>
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+      <div class="touch-actions">
+        <button id="touch-rewind" class="touch-btn touch-btn-echo" aria-label="Lock echo and rewind">
+          <span>ECHO</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- TITLE SCREEN (FULL-SCREEN MINECRAFT DUNGEONS STYLE — NO CARD BOX) -->
+    <section id="screen-title" class="overlay overlay-title">
+      <div class="mc-title-wrap">
+        <div class="mc-logo-stack">
+          <div class="mc-logo-top">ECHO</div>
+          <div class="mc-logo-main">HEIST</div>
+          <div class="mc-logo-sub">TIME-LOOP VAULTS</div>
+        </div>
+
+        <nav class="mc-menu-stack" aria-label="Main menu">
+          <button id="btn-play" class="btn btn-primary mc-btn-play">PLAY</button>
+          <button id="btn-open-levels" class="btn btn-secondary mc-btn-nav">MISSION MAP</button>
+          <button id="btn-open-upgrades" class="btn btn-secondary mc-btn-nav">UPGRADES</button>
+          <button id="btn-open-daily" class="btn btn-secondary mc-btn-nav">
+            DAILY VAULT
+            <span id="daily-badge" class="badge hidden">NEW</span>
+          </button>
+          <button id="btn-open-shop" class="btn btn-secondary mc-btn-nav">SKINS</button>
+        </nav>
+      </div>
+
+      <footer class="mc-title-bar">
+        <div class="stat-pill">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" class="icon-emerald"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3"/></svg>
+          <span id="title-stars" class="mono">0/300</span>
+        </div>
+        <div class="stat-pill">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" class="icon-amber"><circle cx="12" cy="12" r="9"/></svg>
+          <span id="title-coins" class="mono">0</span>
+        </div>
+      </footer>
+    </section>
+
+    <!-- MINECRAFT DUNGEONS-STYLE MISSION MAP -->
+    <section id="screen-levels" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Mission Map">
+      <div class="map-shell">
+        <div class="map-board" id="map-board">
+          <div class="map-topbar">
+            <div>
+              <span class="modal-kicker amber-text" id="map-kicker">100 VAULTS · OVERWORLD</span>
+              <h2 class="map-heading">Mission Map</h2>
+            </div>
+            <div class="map-topbar-right">
+              <div class="stat-pill">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" class="icon-amber"><circle cx="12" cy="12" r="9"/></svg>
+                <span id="map-coins" class="mono">0</span>
+              </div>
+              <button class="icon-btn" data-close="screen-levels" aria-label="Close mission map">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="map-region-bar" id="map-region-bar" role="tablist" aria-label="Vault regions and 100-level grid"></div>
+
+          <div class="map-canvas" id="map-canvas">
+            <canvas id="map-art-canvas" class="map-art-canvas" aria-hidden="true"></canvas>
+            <div class="map-zone zone-outer"><span id="zone-label-a">EMERALD COURTYARD</span></div>
+            <div class="map-zone zone-atrium"><span id="zone-label-b">100 VAULTS</span></div>
+            <div class="map-zone zone-citadel"><span id="zone-label-c">UNLOCKED 1/100</span></div>
+            <svg class="map-paths" id="map-paths" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+            <div id="map-nodes" class="map-nodes"></div>
+            <div id="vault-grid-overlay" class="vault-grid-overlay hidden" role="region" aria-label="All 100 Vaults Grid"></div>
+          </div>
+        </div>
+
+        <aside class="mission-drawer" id="mission-drawer">
+          <span class="drawer-kicker" id="drawer-zone">OUTER COURTYARD</span>
+          <h3 id="drawer-title">The Turnstile</h3>
+          <div class="drawer-diff" id="drawer-diff" aria-label="Difficulty"></div>
+          <p class="drawer-desc" id="drawer-desc">Stand on plate A, lock your Echo drone, then sprint through the open blast gate to steal the relic.</p>
+
+          <div class="drawer-section">
+            <span class="drawer-label">REWARDS &amp; INTEL</span>
+            <div class="drawer-rewards">
+              <div class="reward-chip"><span class="reward-dot dot-gold"></span><span id="drawer-reward" class="mono">80</span></div>
+              <div class="reward-chip"><span class="reward-dot dot-cyan"></span><span id="drawer-chips" class="mono">1 Chip</span></div>
+              <div class="reward-chip"><span class="reward-dot dot-emerald"></span><span id="drawer-echoes" class="mono">2 Drones</span></div>
+            </div>
+          </div>
+
+          <div class="drawer-section">
+            <span class="drawer-label">MASTERY STARS</span>
+            <div class="drawer-stars" id="drawer-stars"></div>
+          </div>
+
+          <button id="btn-launch-selected" class="btn btn-dungeons btn-block">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            <span>START MISSION</span>
+          </button>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SHOP / SKINS MODAL -->
+    <section id="screen-shop" class="overlay hidden">
+      <div class="modal-panel modal-wide">
+        <div class="modal-header">
+          <div>
+            <span class="modal-kicker">ARMORY &amp; ECHO TRAILS</span>
+            <h2>Agent Skins</h2>
+          </div>
+          <div class="header-right">
+            <div class="stat-pill">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" class="icon-amber"><circle cx="12" cy="12" r="9"/></svg>
+              <span id="shop-coins" class="mono">0</span>
+            </div>
+            <button class="icon-btn" data-close="screen-shop" aria-label="Close shop">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="shop-grid" class="shop-grid"></div>
+      </div>
+    </section>
+
+    <!-- ABILITY UPGRADES ARMORY MODAL -->
+    <section id="screen-upgrades" class="overlay hidden">
+      <div class="modal-panel modal-wide">
+        <div class="modal-header">
+          <div>
+            <span class="modal-kicker amber-text">GEAR &amp; ABILITIES</span>
+            <h2>Heist Upgrades</h2>
+          </div>
+          <div class="header-right">
+            <div class="stat-pill">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" class="icon-amber"><circle cx="12" cy="12" r="9"/></svg>
+              <span id="upgrade-coins" class="mono">0</span>
+            </div>
+            <button class="icon-btn" data-close="screen-upgrades" aria-label="Close upgrades">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="upgrades-grid" class="upgrades-grid"></div>
+        <div style="margin-top:14px;">
+          <button id="btn-ad-free-upgrade" class="btn btn-ad btn-block">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Watch Ad — Free Random Upgrade (+1 Level)</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MANDATORY POST-LEVEL UPGRADE MODAL (must choose 1 before completion menu) -->
+    <section id="screen-perk-pick" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Choose an upgrade">
+      <div class="modal-panel modal-victory">
+        <span class="modal-kicker emerald-text">LEVEL COMPLETE · REQUIRED</span>
+        <h2>Pick 1 Free Upgrade</h2>
+        <p class="modal-sub">Choose an upgrade to continue to your completion summary.</p>
+        <div id="victory-perks" class="victory-perks"></div>
+      </div>
+    </section>
+
+    <!-- VICTORY / COMPLETION MODAL -->
+    <section id="screen-victory" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Vault Cleared">
+      <div class="modal-panel modal-victory">
+        <span class="modal-kicker emerald-text">EXTRACTION COMPLETE</span>
+        <h2 id="victory-title">Vault Cleared</h2>
+
+        <div class="stars-display" id="victory-stars"></div>
+
+        <div class="summary-grid">
+          <div class="summary-item">
+            <span class="summary-label">Echoes Used</span>
+            <span id="victory-echoes" class="summary-value mono">2</span>
+          </div>
+          <div class="summary-item">
+            <span class="summary-label">Intel Chips</span>
+            <span id="victory-chips" class="summary-value mono">1/1</span>
+          </div>
+          <div class="summary-item">
+            <span class="summary-label">Payout</span>
+            <span id="victory-payout" class="summary-value mono amber-text">+120</span>
+          </div>
+        </div>
+
+        <button id="btn-double-payout" class="btn btn-ad btn-block">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span>Watch Ad — 2× Payout</span>
+        </button>
+
+        <div class="modal-actions">
+          <button id="btn-victory-retry" class="btn btn-secondary">Replay</button>
+          <button id="btn-victory-next" class="btn btn-primary">Next Vault</button>
+        </div>
+
+        <button id="btn-victory-menu" class="btn btn-secondary btn-block">Go to Menu</button>
+      </div>
+    </section>
+
+    <!-- FAILED / CAUGHT MODAL -->
+    <section id="screen-fail" class="overlay hidden">
+      <div class="modal-panel">
+        <span class="modal-kicker crimson-text" id="fail-kicker">ALARM TRIGGERED</span>
+        <h2 id="fail-title">Heist Compromised</h2>
+        <p id="fail-desc" class="modal-sub">Your echoes ran out before extraction.</p>
+
+        <button id="btn-fail-ad-boost" class="btn btn-ad btn-block">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <span id="fail-ad-label">Watch Ad — Extra Echo &amp; +5s</span>
+        </button>
+
+        <div class="modal-actions">
+          <button id="btn-fail-levels" class="btn btn-secondary">Vaults</button>
+          <button id="btn-fail-retry" class="btn btn-primary">Retry Vault</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- REWARDED AD PREVIEW MODAL (Simulated when no live portal SDK is detected) -->
+    <section id="screen-ad" class="overlay hidden">
+      <div class="modal-panel modal-ad">
+        <span class="modal-kicker amber-text">SPONSORED PREVIEW · PORTAL AD HOOK</span>
+        <h2 id="ad-title">Rewarded Ad</h2>
+        <p id="ad-desc" class="modal-sub">In production on CrazyGames or Poki, this slot plays their real rewarded video SDK.</p>
+        <div class="ad-progress-track">
+          <div id="ad-progress-bar" class="ad-progress-bar"></div>
+        </div>
+        <span id="ad-countdown" class="mono ad-countdown">Granting reward in 2s…</span>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="src/main.js?v=24"></script>
+</body>
+</html>
