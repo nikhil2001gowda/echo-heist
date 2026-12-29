@@ -5,6 +5,37 @@ export const WORLD_W = 960;
 export const WORLD_H = 560;
 export const WALL_T = 24;
 
+
+// Original biome visual palettes (no external assets). Each 25-vault region
+// gets its own floor/wall/lighting identity in both 2D and Three.js renderers.
+export const BIOMES = [
+  { id:0, name:'Emerald Courtyard', accent:'#10b981', accent2:'#2dd4bf', torch:'#5eead4',
+    floor:['#1d3a2e','#224233','#274a38','#1a3328'], grout:'rgba(4,20,14,0.8)',
+    wallTop:'#3f6b52', wallFront:'#274736', wallSide:'rgba(167,243,208,0.35)',
+    bg:['#173528','#0e241b','#07140f'], fog:'#0e241b', hemiSky:'#bbf7d0', hemiGround:'#14532d', sun:'#fef9c3' },
+  { id:1, name:'Sandstone Keep', accent:'#f59e0b', accent2:'#fbbf24', torch:'#fbbf24',
+    floor:['#4a3823','#544026','#5d472b','#42311e'], grout:'rgba(30,18,6,0.8)',
+    wallTop:'#8a6a3b', wallFront:'#5f4726', wallSide:'rgba(254,243,199,0.35)',
+    bg:['#3d2c17','#2a1e0f','#171006'], fog:'#2a1e0f', hemiSky:'#fde68a', hemiGround:'#78350f', sun:'#fff7ed' },
+  { id:2, name:'Obsidian Foundry', accent:'#f97316', accent2:'#ef4444', torch:'#fb923c',
+    floor:['#241a1c','#2b1f22','#332428','#1e1517'], grout:'rgba(12,4,4,0.85)',
+    wallTop:'#4a3238', wallFront:'#2e1f24', wallSide:'rgba(254,215,170,0.3)',
+    bg:['#2b1712','#1c0f0c','#0d0605'], fog:'#1c0f0c', hemiSky:'#fed7aa', hemiGround:'#431407', sun:'#ffedd5' },
+  { id:3, name:'Astral Vaults', accent:'#a78bfa', accent2:'#818cf8', torch:'#c4b5fd',
+    floor:['#232046','#282352','#2e2960','#1e1b3d'], grout:'rgba(10,6,32,0.85)',
+    wallTop:'#4c4585', wallFront:'#322c5c', wallSide:'rgba(221,214,254,0.38)',
+    bg:['#1e1b4b','#151238','#0a0820'], fog:'#151238', hemiSky:'#ddd6fe', hemiGround:'#312e81', sun:'#ede9fe' },
+];
+export function biomeForLevel(level) {
+  if (!level) return BIOMES[0];
+  if (typeof level.biomeId === 'number') return BIOMES[Math.min(3, Math.max(0, level.biomeId))];
+  const byName = BIOMES.find((b) => b.name === level.biome);
+  if (byName) return byName;
+  const m = String(level.id || '').match(/^v-(\d+)$/);
+  if (m) return BIOMES[Math.min(3, Math.floor((Number(m[1]) - 1) / 25))];
+  return BIOMES[3]; // Daily vault uses Astral identity
+}
+
 export const PERIMETER_WALLS = [
   { x: 0, y: 0, w: WORLD_W, h: WALL_T },
   { x: 0, y: WORLD_H - WALL_T, w: WORLD_W, h: WALL_T },
@@ -743,6 +774,7 @@ function mirrorLevelX(lv) {
       code,
       name,
       biome: BIOME_NAMES[tier],
+      biomeId: tier,
       archetype,
       loopTime,
       maxEchoes: Math.max(maxEchoes, parEchoes + 1),
@@ -791,6 +823,8 @@ export function buildDailyLevel(dateKey) {
     code: 'DAILY',
     name: `Vault ${dateKey.slice(5)}`,
     difficulty: 'medium',
+    biome: 'Astral Vaults',
+    biomeId: 3,
     isDaily: true,
     loopTime: 17,
     maxEchoes: 3,

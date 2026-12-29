@@ -1,4 +1,4 @@
-import { WORLD_W, WORLD_H, PERIMETER_WALLS } from './levels.js';
+import { WORLD_W, WORLD_H, PERIMETER_WALLS, biomeForLevel, BIOMES } from './levels.js';
 import { sound } from './audio.js';
 
 const PLAYER_R = 11.5;
@@ -164,6 +164,8 @@ export class GameEngine {
     this.stepDustTimer = 0;
 
     this.demoTime = 0;
+    this.biome = BIOMES[0];
+    this.threeActive = false; // Three.js layer renders world; 2D keeps minimap/flashes
 
     // Cached procedural textures & pre-baked 120 FPS glow sprites (ZERO shadowBlur in game loop!)
     this._floorPattern = null;
@@ -214,18 +216,18 @@ export class GameEngine {
     ctx.globalAlpha = prev;
   }
 
-  _initProceduralTextures() {
+  _initProceduralTextures(palette = this.biome) {
     // 1. Polished dark architectural slate / terrazzo floor tiles (160x160 seamless)
     const f = document.createElement('canvas');
     f.width = 160;
     f.height = 160;
     const fx = f.getContext('2d');
 
-    fx.fillStyle = '#19202a';
+    fx.fillStyle = palette.grout;
     fx.fillRect(0, 0, 160, 160);
 
     // Individual 80x80 carved dungeon stone slabs with clear contrast
-    const tones = ['#2e3847', '#293240', '#333e4f', '#27303d'];
+    const tones = palette.floor;
     for (let gy = 0; gy < 2; gy++) {
       for (let gx = 0; gx < 2; gx++) {
         const x = gx * 80;
@@ -272,7 +274,7 @@ export class GameEngine {
     w.width = 96;
     w.height = 96;
     const wx = w.getContext('2d');
-    wx.fillStyle = '#313a47';
+    wx.fillStyle = palette.wallTop;
     wx.fillRect(0, 0, 96, 96);
     for (let y = 0; y < 96; y += 2) {
       const alpha = ((y * 19) % 7) * 0.006;
@@ -360,7 +362,7 @@ export class GameEngine {
     const fitScale = Math.min((this.viewW * 0.96) / baseSpanW, (this.viewH * 0.88) / baseSpanH);
     // Mobile fills screen width cleanly with smooth follow-camera; desktop keeps bold close-up depth
     this.camZoom = this.viewW < 720
-      ? Math.max((this.viewW * 0.94) / baseSpanW, 0.66)
+      ? Math.max((this.viewW * 0.94) / baseSpanW, 0.98) // portrait: fill height, follow-cam crops width
       : Math.max(fitScale * 1.18, 0.82);
     if (this.camWorldX === undefined) {
       this.camWorldX = WORLD_W * 0.5;
@@ -414,6 +416,8 @@ export class GameEngine {
 
   loadLevel(level, { keepHint = false } = {}) {
     this.level = level;
+    const nextBiome = biomeForLevel(level);
+    if (nextBiome.id !== this.biome.id) { this.biome = nextBiome; this._initProceduralTextures(nextBiome); }
     this.echoes = [];
     this.bonusTime = 0;
     this.extraEchoes = 0;
@@ -905,6 +909,7 @@ export class GameEngine {
     return rects;
   }
 
+  getLaserStates(echoActors) { return this._getLaserStates(echoActors); }
   _getLaserStates(echoActors) {
     return this.level.lasers.map((l) => {
       let active = true;
@@ -1059,6 +1064,16 @@ export class GameEngine {
       ctx.restore();
       return;
     }
+    if (this.threeActive) {
+      // Three.js canvas underneath renders the 3D world; 2D keeps minimap + flashes.
+      const fi = Math.floor(this.loopElapsed / FIXED_DT);
+      const actors = this.echoes.map((rec) => rec[Math.min(rec.length - 1, Math.max(0, fi))]);
+      this._drawMinimap(ctx, actors);
+      if (this.rewindFlash > 0.01) { ctx.fillStyle = `rgba(34,211,238,${this.rewindFlash * 0.16})`; ctx.fillRect(0, 0, this.viewW, this.viewH); }
+      if (this.alertFlash > 0.01) { ctx.fillStyle = `rgba(239,68,68,${this.alertFlash * 0.22})`; ctx.fillRect(0, 0, this.viewW, this.viewH); }
+      ctx.restore();
+      return;
+    }
 
     const sx = (Math.random() - 0.5) * this.shake;
     const sy = (Math.random() - 0.5) * this.shake;
@@ -1068,9 +1083,9 @@ export class GameEngine {
       this.viewW * 0.5, this.viewH * 0.48, 80,
       this.viewW * 0.5, this.viewH * 0.5, Math.max(this.viewW, this.viewH) * 0.72
     );
-    bgGrad.addColorStop(0, '#1e2632');
-    bgGrad.addColorStop(0.6, '#12171f');
-    bgGrad.addColorStop(1, '#090c11');
+    bgGrad.addColorStop(0, this.biome.bg[0]);
+    bgGrad.addColorStop(0.6, this.biome.bg[1]);
+    bgGrad.addColorStop(1, this.biome.bg[2]);
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
@@ -1120,8 +1135,8 @@ export class GameEngine {
     const laserStates = this._getLaserStates(echoActors);
 
     // 7. Echo dashed paths lying flat on the floor
-    this.echoes.forEach((rec) => {
-      this._drawEchoPath(ctx, rec, frameIndex);
+    this.echoes.forEach((rec, i) => {
+      this._drawEchoPath(ctx, rec, frameIndex, i);
     });
 
     // 8. Dust motes & sparks
@@ -1237,7 +1252,7 @@ export class GameEngine {
     drawList.sort((a, b) => a.depth - b.depth);
     for (const item of drawList) item.draw();
 
-    ctx.font = '700 13px "JetBrains Mono", monospace';
+    ctx.font = '700 13px ui-monospace, monospace';
     ctx.textAlign = 'center';
     for (const pop of this.popups) {
       const a = clamp(pop.life / pop.maxLife, 0, 1);
@@ -1387,7 +1402,7 @@ export class GameEngine {
       ctx.stroke();
     }
     ctx.fillStyle = 'rgba(203, 213, 225, 0.38)';
-    ctx.font = '700 8px "JetBrains Mono", monospace';
+    ctx.font = '700 8px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.fillText('ENTRY', 0, 38);
     ctx.restore();
@@ -1519,7 +1534,7 @@ export class GameEngine {
     }
     // Crisp upward chevrons / label
     ctx.fillStyle = ready ? '#ecfdf5' : 'rgba(148, 163, 184, 0.75)';
-    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.font = '700 9px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.fillText(ready ? 'EXTRACT' : 'LIFT', 0, -10);
     ctx.fillText(ready ? '▲ ▲' : 'LOCKED', 0, 14);
@@ -1576,7 +1591,7 @@ export class GameEngine {
 
   _drawHints(ctx) {
     ctx.save();
-    ctx.font = '700 10px "JetBrains Mono", monospace';
+    ctx.font = '700 10px ui-monospace, monospace';
     ctx.textAlign = 'center';
     for (const hp of this.level.hintPoints) {
       const pulse = 0.6 + Math.sin(this.worldTime * 4) * 0.25;
@@ -1901,20 +1916,49 @@ export class GameEngine {
     }
   }
 
-  _drawEchoPath(ctx, rec, frameIndex) {
+  // Ghost-trail preview: full recorded route faint, future segment animated
+  // dashed, park point ringed+labelled so loop 2/3 planning is effortless.
+  _drawEchoPath(ctx, rec, frameIndex, index = 0) {
     if (rec.length < 3) return;
+    const step = 3;
+    const trace = (from, to) => {
+      ctx.beginPath();
+      for (let i = from; i <= to; i += step) {
+        const pt = rec[Math.min(i, rec.length - 1)];
+        if (i === from) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+      }
+      const end = rec[Math.min(to, rec.length - 1)];
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+    };
     ctx.save();
-    ctx.strokeStyle = this.skin.trailColor;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 7]);
-    ctx.beginPath();
-    const limit = Math.min(rec.length - 1, Math.max(0, frameIndex));
-    for (let i = 0; i <= limit; i += 4) {
-      const pt = rec[i];
-      if (i === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // Whole route, faint underlay
+    ctx.globalAlpha = 0.35; ctx.strokeStyle = this.skin.trailColor; ctx.lineWidth = 5;
+    ctx.setLineDash([]); trace(0, rec.length - 1);
+    // Already-played part, dim
+    const now = Math.min(rec.length - 1, Math.max(0, frameIndex));
+    ctx.globalAlpha = 0.5; ctx.lineWidth = 2; ctx.setLineDash([2, 6]); trace(0, now);
+    // Future part: bright animated dashes flowing toward park point
+    if (now < rec.length - 1) {
+      ctx.globalAlpha = 0.95; ctx.strokeStyle = this.skin.echoColor; ctx.lineWidth = 2.4;
+      ctx.setLineDash([7, 6]); ctx.lineDashOffset = -this.worldTime * 46;
+      trace(now, rec.length - 1);
     }
-    ctx.stroke();
+    ctx.setLineDash([]);
+    // Park marker where this Echo ends / holds position
+    const park = rec[rec.length - 1];
+    const pulse = 1 + Math.sin(this.worldTime * 4 + index) * 0.12;
+    ctx.globalAlpha = 0.95; ctx.strokeStyle = this.skin.echoColor; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(park.x, park.y, 15 * pulse, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(park.x, park.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = this.skin.echoColor; ctx.fill();
+    ctx.font = '700 9px ui-monospace, monospace'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(8,12,18,0.85)';
+    const label = `E${index + 1} PARK`;
+    ctx.fillText(label, park.x + 1, park.y - 19);
+    ctx.fillStyle = this.skin.echoColor;
+    ctx.fillText(label, park.x, park.y - 20);
     ctx.restore();
   }
 
@@ -2067,7 +2111,7 @@ export class GameEngine {
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#e0f2fe';
-        ctx.font = '700 8.5px "JetBrains Mono", monospace';
+        ctx.font = '700 8.5px ui-monospace, monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(`D${echoNumber}`, x, by + 0.5);
@@ -2346,7 +2390,7 @@ export class GameEngine {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#fde047';
-      ctx.font = '700 11px "JetBrains Mono", monospace';
+      ctx.font = '700 11px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('?', g.x, qy + 0.5);
@@ -2474,10 +2518,10 @@ export class GameEngine {
     };
 
     // 100% solid tall back wall at top of screen (PERIMETER_WALLS[3], wx = WORLD_W - WALL_T)
-    drawBox(PERIMETER_WALLS[3], 34, '#475569', '#2f3a4a', 'rgba(255,255,255,0.16)');
+    drawBox(PERIMETER_WALLS[3], 34, this.biome.wallTop, this.biome.wallFront, this.biome.wallSide);
     // Side walls (left & right)
-    drawBox(PERIMETER_WALLS[0], 26, '#475569', '#2b3545', 'rgba(255,255,255,0.14)');
-    drawBox(PERIMETER_WALLS[1], 26, '#475569', '#2b3545', 'rgba(255,255,255,0.14)');
+    drawBox(PERIMETER_WALLS[0], 26, this.biome.wallTop, this.biome.wallFront, this.biome.wallSide);
+    drawBox(PERIMETER_WALLS[1], 26, this.biome.wallTop, this.biome.wallFront, this.biome.wallSide);
 
     // Wall torches mounted cleanly ON THE INNER FACE of the top back wall (never inside stone cap!)
     const torches = [
@@ -2505,7 +2549,7 @@ export class GameEngine {
       ctx.fillStyle = '#713f12';
       ctx.fillRect(pt.x - 2, pt.y - 4, 4, 9);
       // Warm glowing flame
-      ctx.fillStyle = '#f97316';
+      ctx.fillStyle = this.biome.torch;
       ctx.fillRect(pt.x - 3.5, pt.y - 10 + flick * 0.25, 7, 7);
       ctx.fillStyle = '#fef08a';
       ctx.fillRect(pt.x - 2, pt.y - 9 + flick * 0.25, 4, 4);
@@ -2514,11 +2558,11 @@ export class GameEngine {
 
     // 100% solid 3D interior dungeon bulkhead walls
     for (const w of walls) {
-      drawBox(w, 26, '#53647a', '#354254', 'rgba(255,255,255,0.2)');
+      drawBox(w, 26, this.biome.wallTop, this.biome.wallFront, this.biome.wallSide);
     }
 
     // 100% solid low front rim at bottom of screen (never hides the Hero!)
-    drawBox(PERIMETER_WALLS[2], 10, '#3e4c61', '#283242', 'rgba(255,255,255,0.14)');
+    drawBox(PERIMETER_WALLS[2], 10, this.biome.wallTop, this.biome.wallFront, this.biome.wallSide);
   }
 
   // Polished 3D Raised Hydraulic Extraction Lift Pad + 4 Beacon Bollards + Tractor Beam
@@ -2623,7 +2667,7 @@ export class GameEngine {
 
     // Crisp label on deck
     ctx.fillStyle = ready ? '#ecfdf5' : 'rgba(203, 213, 225, 0.8)';
-    ctx.font = '700 9px "JetBrains Mono", monospace';
+    ctx.font = '700 9px ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(ready ? 'EXTRACT ▲' : 'LOCKED', 0, -h);
@@ -2668,7 +2712,7 @@ export class GameEngine {
 
       // Inner crisp highlight & letter
       ctx.fillStyle = active ? '#ecfdf5' : '#e2e8f0';
-      ctx.font = '700 12px "JetBrains Mono", monospace';
+      ctx.font = '700 12px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(pl.id, 0, -lift);

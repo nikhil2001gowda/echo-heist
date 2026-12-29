@@ -156,8 +156,7 @@ class PortalAdBridge {
     } catch {
       return false;
     } finally {
-      this.busy = false;
-      this.gameplayStart();
+      this.busy = false; // caller calls gameplayStart() when play actually resumes
     }
   }
 
@@ -278,8 +277,7 @@ class PortalAdBridge {
       onComplete?.(true);
       return true;
     } finally {
-      this.busy = false;
-      this.gameplayStart();
+      this.busy = false; // caller resumes gameplay lifecycle
     }
   }
 }

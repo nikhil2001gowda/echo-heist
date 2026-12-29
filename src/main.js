@@ -1,8 +1,8 @@
-import { LEVELS, buildDailyLevel } from './levels.js?v=24';
-import { GameEngine } from './engine.js?v=21';
-import { sound } from './audio.js?v=19';
-import { adBridge } from './ads.js?v=19';
-import { createMapRenderer } from './mapRenderer.js?v=19';
+import { LEVELS, buildDailyLevel } from './levels.js?v=25';
+import { GameEngine } from './engine.js?v=25';
+import { sound } from './audio.js?v=25';
+import { adBridge } from './ads.js?v=25';
+import { createMapRenderer } from './mapRenderer.js?v=25';
 import {
   SKINS,
   UPGRADES,
@@ -15,7 +15,7 @@ import {
   getSkinById,
   getTodayKey,
   totalStars,
-} from './storage.js?v=19';
+} from './storage.js?v=25';
 
 const $ = (id) => document.getElementById(id);
 
@@ -68,6 +68,34 @@ engine.setSkin(getSkinById(save.equippedSkin));
 engine.setUpgrades(getUpgradeStats(save));
 engine.start();
 
+// Renderer selection: Three.js 3D when WebGL + device allow, else 2D canvas.
+// Override with ?renderer=2d / ?renderer=3d (QA + low-end escape hatch).
+// Three.js is lazy-loaded on first level launch so the title stays instant
+// and the initial download stays portal-friendly (Poki guidance 5MB).
+let threeLayer = null;
+let threeLoading = false;
+async function ensureThreeLayer() {
+  if (threeLayer || threeLoading) return;
+  const pref = new URLSearchParams(location.search).get('renderer');
+  if (pref === '2d') { document.body.dataset.renderer = '2d'; return; }
+  threeLoading = true;
+  try {
+    const mod = await import('./threeLayer.js?v=25');
+    if (pref !== '3d' && (!mod.webglAvailable() || mod.lowEndDevice())) {
+      document.body.dataset.renderer = '2d-fallback';
+      return;
+    }
+    if (!mod.webglAvailable()) { document.body.dataset.renderer = '2d-fallback'; return; }
+    threeLayer = await mod.createThreeLayer($('game-canvas-3d'), engine);
+    engine.threeActive = true;
+    document.body.dataset.renderer = 'three';
+    setInterval(() => { if (threeLayer) document.body.dataset.fps = String(threeLayer.fps); }, 1000);
+  } catch (err) {
+    engine.threeActive = false;
+    document.body.dataset.renderer = '2d-fallback';
+  } finally { threeLoading = false; }
+}
+
 function isTouchDevice() {
   return window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 720;
 }
@@ -110,6 +138,7 @@ function launchLevel(level, index = -1, isDaily = false) {
   hideAllOverlays();
   showGameplayChrome(true);
   engine.loadLevel(level);
+  ensureThreeLayer();
   adBridge.gameplayStart();
   if (level.code === 'V-01') {
     showToast('Stand on plate A → lock Echo 1');
@@ -216,8 +245,10 @@ function handleWin(payload) {
 
   save.coins += payload.payout;
   if (activeLevelIsDaily) {
+    if (save.dailyCompletedDate !== getTodayKey()) {
+      save.dailyStreak = (save.dailyStreak || 0) + 1;
+    }
     save.dailyCompletedDate = getTodayKey();
-    save.dailyStreak = (save.dailyStreak || 0) + 1;
   } else {
     const prevStars = save.stars[payload.level.id] || 0;
     if (payload.stars > prevStars) save.stars[payload.level.id] = payload.stars;
@@ -289,6 +320,7 @@ async function runRewardedAd(title, onReward) {
   });
 
   screenAd.classList.add('hidden');
+  if (engine.mode === 'playing') adBridge.gameplayStart();
   if (ok) onReward();
   else showToast('Ad skipped — no reward granted');
 }
@@ -858,6 +890,7 @@ $('btn-fail-retry').addEventListener('click', async () => {
   await adBridge.showInterstitial('retry_vault');
   screenFail.classList.add('hidden');
   engine.restartLevel();
+  adBridge.gameplayStart();
 });
 
 // ================= KEYBOARD INPUT =================
@@ -928,7 +961,7 @@ function updateMouseSteer() {
     engine.setInput(0, 0);
   } else {
     const mag = Math.min(1, d / 44);
-    engine.setInput((dx / d) * mag, (dy / d) * mag);
+    engine.setInput((dy / d) * mag, (-dx / d) * mag); // world->screen axes
     if (d >= 120) {
       engine.triggerDash();
     }

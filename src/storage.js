@@ -230,9 +230,17 @@ export function loadSave() {
       };
     }
     const parsed = JSON.parse(raw);
+    const clampInt = (v, lo, hi, dflt) => {
+      const n = Math.floor(Number(v));
+      return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+    };
     return {
       ...DEFAULT_SAVE,
       ...parsed,
+      coins: clampInt(parsed.coins, 0, 9999999, 0),
+      unlockedLevel: clampInt(parsed.unlockedLevel, 0, 99, 0),
+      dailyStreak: clampInt(parsed.dailyStreak, 0, 100000, 0),
+      lastLevelIndex: clampInt(parsed.lastLevelIndex, 0, 99, 0),
       stars: parsed.stars && typeof parsed.stars === 'object' ? parsed.stars : {},
       ownedSkins: Array.isArray(parsed.ownedSkins) && parsed.ownedSkins.length ? parsed.ownedSkins : ['alabaster'],
       upgrades: { ...DEFAULT_SAVE.upgrades, ...(parsed.upgrades && typeof parsed.upgrades === 'object' ? parsed.upgrades : {}) },
